@@ -1,0 +1,147 @@
+PROJECT IDENTIFICATION
+======================
+
+Project Name:      democyber (tp-devsecops)
+Group / Artifact:  com.example:democyber
+Version:           0.0.1-SNAPSHOT
+Packaging:         JAR
+Description:       Production-grade Spring Boot 3.3.0 DevSecOps REST API with
+                   Shift-Left CI/CD security gates and Prometheus/Grafana observability
+
+TECH STACK
+----------
+- Language:        Java 17 (standardized across pom.xml, Dockerfile, and GitHub Actions)
+- Framework:       Spring Boot 3.3.0 (Web, Data JPA, Validation, Security, Actuator)
+- Database:        H2 in-memory database (console disabled in production config)
+- Build & QA:      Apache Maven, JUnit 5, Mockito, MockMvc, JaCoCo (XML coverage)
+- Monitoring:      Micrometer Prometheus Registry, Prometheus v2.55.1, Grafana 11.3.0
+- Containerization: Hardened multi-stage Docker build
+                   (maven:3.9.9-eclipse-temurin-17 -> eclipse-temurin:17.0.13_11-jre-jammy)
+- CI/CD & SecOps:  GitHub Actions (.github/workflows/ci.yml) + Dependabot (.github/dependabot.yml)
+
+APPLICATION OVERVIEW
+--------------------
+- Entry Point:     src/main/java/com/example/democyber/DemocyberApplication.java
+- Port:            8080 (configured in src/main/resources/application.properties)
+- Endpoints:
+  * GET  /                     -> Public JSON status/welcome payload
+  * GET  /actuator/health      -> Public health check (show-details=never)
+  * GET  /api/tasks            -> Protected (HTTP Basic Auth) - List all tasks
+  * GET  /api/tasks/{id}       -> Protected (HTTP Basic Auth) - Get task by ID
+  * POST /api/tasks            -> Protected (HTTP Basic Auth) - Create task (validated)
+  * PUT  /api/tasks/{id}       -> Protected (HTTP Basic Auth) - Update task (validated)
+  * DELETE /api/tasks/{id}     -> Protected (HTTP Basic Auth) - Delete task
+  * GET  /actuator/prometheus  -> Protected (HTTP Basic Auth) - Prometheus metrics
+- Security Posture:
+  * Hardcoded dummy GITHUB_TOKEN removed from source code.
+  * Stateless HTTP Basic Auth with credentials injected exclusively via environment
+    variables (APP_SECURITY_USERNAME, APP_SECURITY_PASSWORD); fail-closed if unset.
+  * Hardened HTTP response headers: Content-Security-Policy, X-Content-Type-Options,
+    X-Frame-Options (DENY), Referrer-Policy (no-referrer), Permissions-Policy,
+    Cross-Origin-Resource-Policy, Cross-Origin-Opener-Policy, Cross-Origin-Embedder-Policy.
+  * Whitelabel error page and stacktraces disabled; structured JSON error responses.
+
+DEVSECOPS CI/CD PIPELINE (.github/workflows/ci.yml)
+---------------------------------------------------
+Triggers: push to main, pull_request to main, weekly Monday 06:00 UTC schedule, manual dispatch.
+Hardening: deny-by-default permissions ({}), persist-credentials: false, concurrency
+           control, and per-job timeout-minutes.
+
+1. Secret Scanning (secret-scan):
+   - Full git history checkout (fetch-depth: 0) + Gitleaks scan with SARIF upload
+     to GitHub Security and workflow artifacts.
+2. PR Dependency Review (dependency-review, on pull_request):
+   - Blocks PRs introducing high/critical vulnerable dependencies.
+3. CodeQL SAST (codeql-sast):
+   - Deep Java taint-tracking analysis (security-extended) uploaded to GitHub Security.
+4. Build, Test, SonarCloud & SCA/IaC (build-and-sast):
+   - JDK 17 + Maven cache, mvn -B verify with JaCoCo XML coverage, SonarCloud analysis
+     with blocking Quality Gate (-Dsonar.qualitygate.wait=true).
+   - Trivy FS (SCA) and Trivy Config (IaC/Docker) failing on CRITICAL/HIGH + SARIF upload.
+5. Container Security, DAST, SBOM & Attested Publish (container-dast-sbom-publish):
+   - Hadolint Dockerfile linting (fails on warnings).
+   - Docker Buildx build tagged with commit SHA.
+   - Trivy Image scan failing on CRITICAL/HIGH + SARIF upload.
+   - Hardened container runtime smoke test (--read-only, --tmpfs /tmp, --cap-drop=ALL,
+     --security-opt=no-new-privileges:true, 127.0.0.1 binding) + /actuator/health wait.
+   - OWASP ZAP Baseline DAST scan against http://localhost:8080 + HTML/MD report artifact.
+   - Syft SPDX SBOM generation (sbom.spdx.json) uploaded as workflow artifact.
+   - On push to main only: Docker Hub publish (:<sha> and :latest) + SLSA build
+     provenance attestation (actions/attest-build-provenance).
+
+WHAT WAS ADDED / CHANGED
+------------------------
+1. Repository Hygiene:
+   - Added root .gitignore and .env.example; removed empty src/main/.gitignore.
+   - Removed hardcoded dummy GITHUB_TOKEN from DemocyberApplication.java.
+   - Standardized Java 17 across pom.xml, Dockerfile, and CI workflow.
+2. Application, Security & Testing:
+   - Added full /api/tasks CRUD API (HomeController, TaskController, TaskService,
+     TaskRepository, Task/TaskStatus entities, TaskRequest/TaskResponse DTOs,
+     GlobalExceptionHandler/ApiErrorResponse/TaskNotFoundException).
+   - Added SecurityConfig with stateless HTTP Basic Auth and ZAP-compliant headers.
+   - Added JUnit 5, Mockito, and MockMvc unit/integration/security tests plus JaCoCo.
+3. Containerization:
+   - Rewrote Dockerfile with pinned Temurin 17 images, dependency layer caching,
+     non-root USER 1001, and built-in HEALTHCHECK.
+4. CI/CD & Dependency Automation:
+   - Replaced single-job CI with multi-stage Shift-Left DevSecOps pipeline.
+   - Added .github/dependabot.yml for weekly Maven, Docker, and GitHub Actions updates.
+5. Local Observability & Documentation:
+   - Added docker-compose.yml, monitoring/prometheus.yml (authenticated scraping via
+     runtime credential files), and Grafana auto-provisioned Prometheus datasource.
+   - Added README.md with Mermaid pipeline diagram, secrets reference, and runbook.
+
+WHY IT IS BETTER NOW (BEFORE vs. AFTER)
+---------------------------------------
+- No Hardcoded Secrets:
+  Before: Dummy GITHUB_TOKEN committed in Java source; no credential management.
+  After:  Zero hardcoded secrets; fail-closed env-var auth and blocking Gitleaks gate.
+- Real Blocking Security Gates (Shift-Left):
+  Before: Trivy used exit-code: 0 (never failed builds), SonarCloud ran after Docker
+          push, and PRs could push images directly to Docker Hub.
+  After:  Every security gate (Gitleaks, CodeQL, SonarCloud Quality Gate, Trivy FS,
+          Trivy Config, Hadolint, Trivy Image, OWASP ZAP) must pass before publishing,
+          and only main branch pushes publish immutable :<sha> + :latest images.
+- Stronger Application & Attack Surface Realism:
+  Before: Single "Hello" string endpoint with no persistence, validation, auth, or tests.
+  After:  Validated JPA CRUD API, Spring Security protecting /api/** and metrics,
+          hardened HTTP headers, structured error handling, and automated test coverage.
+- Hardened Container & Runtime Security:
+  Before: Unpinned tags (3.9 / 17-jre), ran as root, no HEALTHCHECK.
+  After:  Pinned base images, non-root UID 1001, built-in HEALTHCHECK, and CI-verified
+          read-only filesystem with all Linux capabilities dropped.
+- Supply-Chain & Continuous Protection:
+  Before: No SBOM, no provenance, no PR dependency review, no scheduled CVE scans.
+  After:  SPDX SBOM artifacts, SLSA build provenance attestation, Dependabot PRs,
+          PR dependency review, and weekly automated CVE rescans.
+- Production-Like Observability:
+  Before: Metrics endpoint exposed publicly with no local monitoring stack.
+  After:  Authenticated /actuator/prometheus scraped by Prometheus and pre-wired
+          into Grafana via a single `docker compose up --build` command.
+
+PROJECT STRUCTURE
+-----------------
+- .github/workflows/ci.yml                                        : Shift-Left DevSecOps CI/CD pipeline
+- .github/dependabot.yml                                          : Automated dependency update config
+- .gitignore / .env.example                                       : Hygiene & local env template
+- Dockerfile                                                      : Hardened multi-stage Java 17 image
+- docker-compose.yml                                              : App + Prometheus + Grafana stack
+- monitoring/prometheus.yml                                       : Authenticated Prometheus scrape config
+- monitoring/grafana/provisioning/datasources/prometheus.yml      : Pre-provisioned Grafana datasource
+- pom.xml                                                         : Maven build, JPA, Security, JaCoCo, Sonar
+- README.md                                                       : Documentation & Mermaid architecture
+- src/main/java/com/example/democyber/
+    DemocyberApplication.java                                     : Spring Boot entry point
+    config/SecurityConfig.java                                    : HTTP Basic Auth & security headers
+    controller/HomeController.java & TaskController.java          : Public & /api/tasks REST endpoints
+    dto/TaskRequest.java & TaskResponse.java                      : Validated request/response records
+    exception/GlobalExceptionHandler.java (+ error types)         : Structured JSON error handling
+    model/Task.java & TaskStatus.java                             : JPA entity & status enum
+    repository/TaskRepository.java                                : Spring Data JPA repository
+    service/TaskService.java                                      : Transactional business logic
+- src/main/resources/application.properties                       : H2, Actuator, Prometheus, security config
+- src/test/java/com/example/democyber/
+    service/TaskServiceTest.java                                  : Service unit tests (Mockito)
+    controller/TaskControllerIntegrationTest.java                 : CRUD & validation MockMvc tests
+    security/SecurityIntegrationTest.java                         : Auth & security header tests

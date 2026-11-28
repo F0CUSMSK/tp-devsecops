@@ -1,82 +1,319 @@
-name: CI/CD - democyber
+name: DevSecOps Shift-Left CI/CD
 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    # Weekly automated security rescan for newly disclosed CVEs (Mondays 06:00 UTC)
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+# Deny all permissions by default; grant least privilege per job
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  build-and-deploy:
+  secret-scan:
+    name: Secret Scanning (Gitleaks)
     runs-on: ubuntu-latest
-    env:
-      DOCKER_IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/democyber:latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run Gitleaks secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: false
+
+      - name: Upload Gitleaks SARIF artifact
+        uses: actions/upload-artifact@v4
+        if: always() && hashFiles('results.sarif') != ''
+        with:
+          name: gitleaks-sarif
+          path: results.sarif
+          retention-days: 14
+
+      - name: Upload Gitleaks SARIF to GitHub Security
+        uses: github/codeql-action/upload-sarif@v3
+        if: always() && hashFiles('results.sarif') != ''
+        with:
+          sarif_file: results.sarif
+          category: gitleaks
+
+  dependency-review:
+    name: PR Dependency Review
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event_name == 'pull_request'
+    needs: secret-scan
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: Set up JDK 21
+      - name: Review dependency changes for vulnerabilities and licenses
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: on-failure
+
+  codeql-sast:
+    name: CodeQL SAST (Java)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: secret-scan
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          java-version: '21'
+          java-version: '17'
           distribution: 'temurin'
+          cache: 'maven'
 
-      - name: Compile Java
-        run: mvn compile
-
-      - name: Build Java project with Maven
-        run: mvn clean package
-
-      # Gitleaks scan
-      - name: Run Gitleaks scan
-        uses: zricethezav/gitleaks-action@v2
-        
-      # Upload the Gitleaks report
-      - name: Upload Gitleaks report
-        uses: actions/upload-artifact@v4
-        if: always() # Ensures the report uploads even if Gitleaks finds a secret
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
         with:
-          name: gitleaks-report
-          path: results.sarif
+          languages: java-kotlin
+          queries: security-extended
 
-      # Login Docker Hub
-      - name: Login to Docker Hub
-        uses: docker/login-action@v2
+      - name: Build for CodeQL analysis
+        run: mvn -B compile -DskipTests
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: codeql-java
+
+  build-and-sast:
+    name: Build, Test, SonarCloud & SCA/IaC
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: secret-scan
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: 'maven'
+
+      - name: Build, Test, JaCoCo Coverage & SonarCloud Analysis
+        env:
+          SONAR_TOKEN: ${{ secrets.TOKENTP3 }}
+        run: |
+          mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
+            -Dsonar.projectKey=${{ secrets.PROJECTKEY }} \
+            -Dsonar.organization=${{ secrets.ORGANIZATIONKEY }} \
+            -Dsonar.host.url=https://sonarcloud.io \
+            -Dsonar.qualitygate.wait=true
+
+      - name: Upload JaCoCo coverage report
+        uses: actions/upload-artifact@v4
+        if: always() && hashFiles('target/site/jacoco/jacoco.xml') != ''
+        with:
+          name: jacoco-report
+          path: target/site/jacoco/
+          retention-days: 14
+
+      - name: Scan dependencies with Trivy FS (SCA)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'sarif'
+          output: 'trivy-fs-results.sarif'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '1'
+
+      - name: Upload Trivy FS SARIF to GitHub Security
+        uses: github/codeql-action/upload-sarif@v3
+        if: always() && hashFiles('trivy-fs-results.sarif') != ''
+        with:
+          sarif_file: trivy-fs-results.sarif
+          category: trivy-fs
+
+      - name: Scan IaC & Docker configs with Trivy Config
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: 'config'
+          scan-ref: '.'
+          format: 'sarif'
+          output: 'trivy-config-results.sarif'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '1'
+
+      - name: Upload Trivy Config SARIF to GitHub Security
+        uses: github/codeql-action/upload-sarif@v3
+        if: always() && hashFiles('trivy-config-results.sarif') != ''
+        with:
+          sarif_file: trivy-config-results.sarif
+          category: trivy-config
+
+  container-dast-sbom-publish:
+    name: Container Security, DAST, SBOM & Attested Publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: [build-and-sast, codeql-sast]
+    permissions:
+      contents: read
+      security-events: write
+      id-token: write
+      attestations: write
+    env:
+      LOCAL_IMAGE: democyber:${{ github.sha }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Lint Dockerfile with Hadolint
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: Dockerfile
+          failure-threshold: warning
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Docker image
+        run: docker build --pull -t "${{ env.LOCAL_IMAGE }}" .
+
+      - name: Scan Docker image with Trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.LOCAL_IMAGE }}
+          format: 'sarif'
+          output: 'trivy-image-results.sarif'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '1'
+
+      - name: Upload Trivy image SARIF to GitHub Security
+        uses: github/codeql-action/upload-sarif@v3
+        if: always() && hashFiles('trivy-image-results.sarif') != ''
+        with:
+          sarif_file: trivy-image-results.sarif
+          category: trivy-image
+
+      - name: Start hardened container and wait for health check
+        run: |
+          docker run -d --name democyber-dast \
+            --read-only \
+            --tmpfs /tmp:rw,nosuid,nodev,size=64m \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            -p 127.0.0.1:8080:8080 \
+            -e APP_SECURITY_USERNAME=dast-runner \
+            -e APP_SECURITY_PASSWORD="$(openssl rand -hex 16)" \
+            "${{ env.LOCAL_IMAGE }}"
+
+          echo "Waiting for http://localhost:8080/actuator/health..."
+          for i in $(seq 1 30); do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/actuator/health || true)
+            if [ "$STATUS" = "200" ]; then
+              echo "Application is healthy (HTTP 200)."
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "Application failed to become healthy."
+          docker logs democyber-dast
+          exit 1
+
+      - name: Run OWASP ZAP Baseline Scan (DAST)
+        uses: zaproxy/action-baseline@v0.12.0
+        with:
+          target: 'http://localhost:8080'
+          fail_action: true
+          allow_issue_writing: false
+
+      - name: Upload OWASP ZAP report artifact
+        uses: actions/upload-artifact@v4
+        if: always() && hashFiles('report_html.html') != ''
+        with:
+          name: owasp-zap-report
+          path: |
+            report_html.html
+            report_md.md
+          retention-days: 14
+
+      - name: Stop and remove DAST container
+        if: always()
+        run: docker rm -f democyber-dast || true
+
+      - name: Generate SPDX SBOM with Syft
+        uses: anchore/sbom-action@v0.17.8
+        with:
+          image: ${{ env.LOCAL_IMAGE }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+
+      - name: Upload SPDX SBOM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-spdx
+          path: sbom.spdx.json
+          retention-days: 30
+
+      - name: Log in to Docker Hub
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      # Build Docker image
-      - name: Build Docker image
-        run: docker build -t $DOCKER_IMAGE_NAME .
-
-      # Test Docker image locally
-      - name: Test Docker image locally
+      - name: Tag and push Docker image to Docker Hub
+        id: push
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
-          docker run -d --name democyber-test -p 8080:8080 $DOCKER_IMAGE_NAME
-          sleep 10
-          curl -f http://localhost:8080 || echo "App not responding"
-          docker stop democyber-test
-          docker rm democyber-test
+          REMOTE_REPO="${{ secrets.DOCKERHUB_USERNAME }}/democyber"
+          docker tag "${{ env.LOCAL_IMAGE }}" "${REMOTE_REPO}:${{ github.sha }}"
+          docker tag "${{ env.LOCAL_IMAGE }}" "${REMOTE_REPO}:latest"
+          docker push "${REMOTE_REPO}:${{ github.sha }}"
+          docker push "${REMOTE_REPO}:latest"
+          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "${REMOTE_REPO}:${{ github.sha }}" | cut -d'@' -f2)
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
 
-      # Trivy scan
-      - name: Scan Docker image with Trivy
-        uses: aquasecurity/trivy-action@v0.36.0
+      - name: Attest build provenance (SLSA)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/attest-build-provenance@v1
         with:
-          image-ref: ${{ env.DOCKER_IMAGE_NAME }}
-          format: 'table'
-          exit-code: '0'
-          severity: 'CRITICAL,HIGH'
-
-      # Push Docker image to Docker Hub
-      - name: Push Docker image
-        run: docker push $DOCKER_IMAGE_NAME
-        # Run SonarCloud scan
-      - name: SonarCloud Scan
-        uses: SonarSource/sonarcloud-github-action@master
-        with:
-          projectBaseDir: .
-          args: >
-            -Dsonar.organization=${{ secrets.SONAR_ORGANIZATION }}
-            -Dsonar.projectKey=${{ secrets.SONAR_PROJECT_KEY }}
-            -Dsonar.login=${{ secrets.SONAR_TOKEN }}
+          subject-name: index.docker.io/${{ secrets.DOCKERHUB_USERNAME }}/democyber
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: false
