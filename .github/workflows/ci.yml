@@ -120,13 +120,13 @@ jobs:
       security-events: write
     steps:
       - name: Checkout repository with full history
-        uses: actions/checkout@v4
+        uses: actions/setup-java@v5
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version: '17'
           distribution: 'temurin'
@@ -151,7 +151,7 @@ jobs:
           retention-days: 14
 
       - name: Scan dependencies with Trivy FS (SCA)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: 'fs'
           scan-ref: '.'
@@ -168,7 +168,7 @@ jobs:
           category: trivy-fs
 
       - name: Scan IaC & Docker configs with Trivy Config
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: 'config'
           scan-ref: '.'
@@ -215,7 +215,7 @@ jobs:
         run: docker build --pull -t "${{ env.LOCAL_IMAGE }}" .
 
       - name: Scan Docker image with Trivy
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.LOCAL_IMAGE }}
           format: 'sarif'
