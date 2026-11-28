@@ -39,7 +39,7 @@ jobs:
           GITLEAKS_ENABLE_UPLOAD_ARTIFACT: false
 
       - name: Upload Gitleaks SARIF artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always() && hashFiles('results.sarif') != ''
         with:
           name: gitleaks-sarif
@@ -143,7 +143,7 @@ jobs:
             -Dsonar.qualitygate.wait=true
 
       - name: Upload JaCoCo coverage report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always() && hashFiles('target/site/jacoco/jacoco.xml') != ''
         with:
           name: jacoco-report
@@ -264,7 +264,7 @@ jobs:
           allow_issue_writing: false
 
       - name: Upload OWASP ZAP report artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always() && hashFiles('report_html.html') != ''
         with:
           name: owasp-zap-report
@@ -285,7 +285,7 @@ jobs:
           output-file: sbom.spdx.json
 
       - name: Upload SPDX SBOM artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sbom-spdx
           path: sbom.spdx.json
