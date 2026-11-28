@@ -120,7 +120,7 @@ jobs:
       security-events: write
     steps:
       - name: Checkout repository with full history
-        uses: actions/setup-java@v5
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
