@@ -10,7 +10,7 @@ COPY src ./src
 RUN mvn -B clean package -DskipTests
 
 # Stage 2: Hardened JRE 17 runtime
-FROM eclipse-temurin:17.0.13_11-jre-jammy
+FROM eclipse-temurin:17.0.21.1_2-jre-noble
 
 WORKDIR /app
 
@@ -25,6 +25,6 @@ USER 1001
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-    CMD curl -fsS http://localhost:8080/actuator/health || exit 1
+    CMD ["curl", "-fsS", "http://localhost:8080/actuator/health"]
 
 ENTRYPOINT ["java", "-jar", "app.jar"]
