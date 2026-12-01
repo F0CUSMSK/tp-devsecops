@@ -30,6 +30,7 @@ buildNumber.properties
 *.sarif
 sbom.spdx.json
 zap-report*
+zap.yaml
 report_html.html
 report_md.md
 report_json.json

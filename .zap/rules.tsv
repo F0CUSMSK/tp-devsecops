@@ -1,0 +1,3 @@
+# OWASP ZAP Baseline rule configuration (must be tab-separated: <rule_id>\t<LEVEL>\t<reason>)
+10049	IGNORE	Spring Security sets Cache-Control: no-store intentionally to prevent caching API responses
+10105	IGNORE	HTTP Basic Auth runs over loopback HTTP in CI container tests while TLS terminates at ingress
