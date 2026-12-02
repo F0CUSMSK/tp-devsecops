@@ -1,0 +1,53 @@
+groups:
+  - name: democyber_devsecops_alerts
+    interval: 5s
+    rules:
+      - alert: DemocyberServiceDown
+        expr: up{job="democyber-app"} == 0
+        for: 15s
+        labels:
+          severity: critical
+          category: availability
+        annotations:
+          summary: "Democyber API is DOWN"
+          description: "Prometheus cannot scrape democyber-app:8080/actuator/prometheus for more than 15 seconds."
+
+      - alert: UnauthorizedAccessSpike
+        expr: sum(increase(http_server_requests_seconds_count{job="democyber-app",status=~"401|403"}[1m])) > 5
+        for: 0m
+        labels:
+          severity: warning
+          category: security
+        annotations:
+          summary: "Spike in 401/403 Unauthorized requests detected"
+          description: "More than 5 unauthorized requests hit Democyber within 1 minute (possible brute-force or unauthorized probing)."
+
+      - alert: ValidationAbuseSpike
+        expr: sum(increase(http_server_requests_seconds_count{job="democyber-app",status="400"}[1m])) > 10
+        for: 0m
+        labels:
+          severity: warning
+          category: security
+        annotations:
+          summary: "High rate of HTTP 400 Bad Request / Validation errors"
+          description: "More than 10 malformed or invalid payloads were rejected in the last minute."
+
+      - alert: HighServerErrorRate
+        expr: sum(increase(http_server_requests_seconds_count{job="democyber-app",status=~"5.."}[1m])) > 0
+        for: 0m
+        labels:
+          severity: critical
+          category: reliability
+        annotations:
+          summary: "HTTP 5xx Server Error detected on Democyber"
+          description: "At least one HTTP 5xx error occurred in the last minute."
+
+      - alert: HighJvmHeapUsage
+        expr: (sum(jvm_memory_used_bytes{job="democyber-app",area="heap"}) / sum(jvm_memory_max_bytes{job="democyber-app",area="heap"})) * 100 > 85
+        for: 1m
+        labels:
+          severity: warning
+          category: performance
+        annotations:
+          summary: "JVM Heap memory above 85%"
+          description: "Democyber heap usage has stayed above 85% for over 1 minute."

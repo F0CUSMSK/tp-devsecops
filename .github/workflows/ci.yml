@@ -6,11 +6,11 @@ on:
   pull_request:
     branches: [main]
   schedule:
-    # Weekly automated security rescan for newly disclosed CVEs (Mondays 06:00 UTC)
+   
     - cron: '0 6 * * 1'
   workflow_dispatch:
 
-# Deny all permissions by default; grant least privilege per job
+
 permissions: {}
 
 concurrency:
@@ -322,3 +322,4 @@ jobs:
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: false
           create-storage-record: false
+#test
