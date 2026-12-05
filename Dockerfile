@@ -10,7 +10,7 @@ COPY src ./src
 RUN mvn -B clean package -DskipTests
 
 # Stage 2: Hardened JRE 17 runtime
-FROM eclipse-temurin:17.0.21.1_2-jre-noble
+FROM eclipse-temurin:24.0.2_12-jre-noble
 
 WORKDIR /app
 
